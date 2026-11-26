@@ -1,0 +1,163 @@
+app.py
+
+import json
+import os
+from pathlib import Path
+
+from flask import Flask, jsonify, render_template, request, redirect, url_for
+from pymongo import MongoClient
+from pymongo.errors import PyMongoError
+
+app = Flask(__name__)
+
+DATA_FILE = Path(__file__).parent / "data.json"
+
+MONGO_URI = os.environ.get("MONGO_URI")
+
+client = MongoClient(MONGO_URI) if MONGO_URI else None
+
+if client:
+    db = client["application_db"]
+    collection = db["submissions"]
+
+@app.route("/api", methods=["GET"])
+def api():
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        return jsonify(data)
+
+    except (OSError, json.JSONDecodeError) as error:
+        return jsonify({"error": str(error)}), 500
+
+@app.route("/", methods=["GET"])
+def index():
+    return render_template("form.html", error=None, form_data={})
+
+@app.route("/submit", methods=["POST"])
+def submit():
+    form_data = {
+        "name": request.form.get("name", "").strip(),
+        "email": request.form.get("email", "").strip(),
+        "message": request.form.get("message", "").strip()
+    }
+
+    if not all(form_data.values()):
+        return render_template(
+            "form.html",
+            error="All fields are required.",
+            form_data=form_data
+        ), 400
+
+    if not client:
+        return render_template(
+            "form.html",
+            error="MongoDB connection is not configured.",
+            form_data=form_data
+        ), 500
+
+    try:
+        collection.insert_one(form_data)
+
+        return redirect(url_for("success"))
+    
+    except PyMongoError as error:
+        return render_template(
+            "form.html",
+            error=f"Database error: {error}",
+            form_data=form_data
+        ), 500
+
+@app.route("/success", methods=["GET"])
+def success():
+    return render_template("success.html")
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)
+
+data.json
+
+[
+    {
+        "id": 1,
+        "name": "Alice",
+        "role": "Developer"
+    },
+    {
+        "id": 2,
+        "name": "Bob",
+        "role": "Data Scientist"
+    }
+]
+
+requirements.txt
+
+Flask
+pymongo
+
+form.html
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Submit Data</title>
+</head>
+<body>
+    <h1>Submit Data</h1>
+
+    {% if error %}
+        <p style="color: red;">{{ error }}</p>
+    {% endif %}
+
+    <form action="/submit" method="POST">
+        <label for="name">Name:</label>
+        <input
+            type="text"
+            id="name"
+            name="name"
+            value="{{ form_data.get('name', '') }}"
+            required
+        >
+        <br></br>
+        
+        <label for="email">Email:</label>
+        <input
+            type="email"
+            id="email"
+            name="email"
+            value="{{ form_data.get('email', '') }}"
+            required
+        >
+        <br></br>
+        
+        <label for="message">Message:</label>
+        <textarea
+            id="message"
+            name="message"
+            required
+        >{{ form_data.get('message', '') }}</textarea>
+        <br></br>
+
+        <button type="submit">Submit</button>
+    </form>
+</body>
+</html>
+
+success.html
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Success</title>
+</head>
+<body>
+    <h1>Data submitted successfully</h1>
+</body>
+</html>
+
+pip install -r requirements.txt
+python3 app.py
+curl http://localhost:5000/api
